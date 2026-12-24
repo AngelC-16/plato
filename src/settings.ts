@@ -12,7 +12,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   apiKey: '',
-  model: 'gemini-flash-latest',
+  model: 'gemini-3.5-flash-lite',
   nombre: '',
   perfil: '',
   entreno: { kcal: 2750, p: 180, c: 330, f: 80 },
@@ -27,7 +27,8 @@ export function loadSettings(): Settings {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
     return {
       apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
-      model: typeof raw.model === 'string' && raw.model ? raw.model : DEFAULTS.model,
+      // 'gemini-flash-latest' era el defecto anterior: se satura y tarda; se migra al nuevo.
+      model: typeof raw.model === 'string' && raw.model && raw.model !== 'gemini-flash-latest' ? raw.model : DEFAULTS.model,
       nombre: typeof raw.nombre === 'string' ? raw.nombre : '',
       perfil: typeof raw.perfil === 'string' ? raw.perfil : '',
       entreno: { ...DEFAULTS.entreno, ...(raw.entreno || {}) },

@@ -65,8 +65,8 @@ export interface AnalyzeParams {
   timeoutMs?: number;
 }
 
-/** Modelos de respaldo si el elegido está saturado (probados con la clave el 2026-12-23). */
-const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-flash-lite-latest'];
+/** Modelos de respaldo si el elegido está saturado (probados con la clave el 2026-12-23: los lite ~1 s). */
+const FALLBACK_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash'];
 
 /** Prueba el modelo elegido y, si está saturado/sin cuota/lento, los de respaldo. */
 async function postWithFallback(apiKey: string, model: string, body: unknown, timeoutMs: number, outer?: AbortSignal): Promise<any> {
@@ -74,7 +74,7 @@ async function postWithFallback(apiKey: string, model: string, body: unknown, ti
   let last: unknown;
   for (let i = 0; i < models.length; i++) {
     try {
-      return await post(apiKey, models[i], body, i === 0 ? Math.min(timeoutMs, 45_000) : Math.min(timeoutMs, 40_000), outer);
+      return await post(apiKey, models[i], body, i === 0 ? Math.min(timeoutMs, 20_000) : Math.min(timeoutMs, 40_000), outer);
     } catch (e) {
       last = e;
       if (!(e instanceof GeminiError) || !e.retry || outer?.aborted) throw e;

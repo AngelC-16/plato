@@ -1,6 +1,6 @@
 import { exportData, importData, type Backup } from '../db';
 import { testKey, GeminiError } from '../gemini';
-import { loadDayTypes, loadSettings, saveDayTypes, saveSettings, type Settings } from '../settings';
+import { DEFAULTS, loadDayTypes, loadSettings, saveDayTypes, saveSettings, type Settings } from '../settings';
 import { dateKey, esc, num, toast } from '../util';
 
 export function renderSettings(root: HTMLElement): void {
@@ -55,7 +55,7 @@ export function renderSettings(root: HTMLElement): void {
     save('Datos guardados');
   });
   $<HTMLInputElement>('#model').addEventListener('change', (e) => {
-    s.model = (e.target as HTMLInputElement).value.trim() || 'gemini-flash-latest';
+    s.model = (e.target as HTMLInputElement).value.trim() || DEFAULTS.model;
     save('Modelo guardado');
   });
   root.querySelectorAll<HTMLInputElement>('[data-g]').forEach((inp) =>
