@@ -69,6 +69,12 @@ export async function msgsByDate(date: string): Promise<ChatMsg[]> {
   const l = await (await db()).getAllFromIndex('mensajes', 'by-date', date);
   return l.sort((a, b) => a.ts - b.ts);
 }
+/** Día más reciente con mensajes anterior a `date` (YYYY-MM-DD), o null. */
+export async function prevMsgDate(date: string): Promise<string | null> {
+  const idx = (await db()).transaction('mensajes').store.index('by-date');
+  const cur = await idx.openKeyCursor(IDBKeyRange.upperBound(date, true), 'prev');
+  return cur ? (cur.key as string) : null;
+}
 
 export interface Backup {
   app: 'plato';

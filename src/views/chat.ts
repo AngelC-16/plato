@@ -1,5 +1,5 @@
 import { applyActions, fmtN, remaining, remainingText, undoAction, type MealStore } from '../chat-logic';
-import { delFav, delMeal, getMeal, mealsByDate, msgsByDate, putMeal, putMsg } from '../db';
+import { delFav, delMeal, getMeal, mealsByDate, msgsByDate, prevMsgDate, putMeal, putMsg } from '../db';
 import { chatTurn, GeminiError, type ChatHistoryMsg } from '../gemini';
 import { processImage } from '../image';
 import { getDayType, goalsFor, loadSettings, setDayType } from '../settings';
@@ -20,7 +20,8 @@ interface Ui {
   send: HTMLButtonElement;
   err: HTMLElement;
   repaintAttach: () => void;
-  repaint: () => Promise<void>;
+  /** keepScroll: no saltar al final (al cargar días anteriores). */
+  repaint: (keepScroll?: boolean) => Promise<void>;
 }
 
 /** Adjunto pendiente de enviar (sobrevive a cambios de pestaña). */
@@ -28,6 +29,20 @@ let pending: Attachment | null = null;
 /** Mensaje en vuelo: se pinta como burbuja + "escribiendo…" aunque se salga y se vuelva al chat. */
 let inflight: { text: string; thumb?: string; ac: AbortController } | null = null;
 let live: Ui | null = null;
+/** Días anteriores que el usuario ha abierto en el chat, del más reciente al más antiguo. */
+let olderDays: string[] = [];
+
+/** "Hoy", "Ayer" o "mié, 24 dic". */
+function dayLabel(d: string): string {
+  const [y, m, n] = d.split('-').map(Number);
+  const date = new Date(y, m - 1, n);
+  const diff = Math.round((new Date(new Date().toDateString()).getTime() - date.getTime()) / 86_400_000);
+  if (diff === 0) return 'Hoy';
+  if (diff === 1) return 'Ayer';
+  const t = date.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+const sepHtml = (d: string) => `<div class="day-sep"><span>${esc(dayLabel(d))}</span></div>`;
 
 const store: MealStore = {
   get: getMeal,
@@ -60,7 +75,7 @@ function showErr(ui: Ui, msg: string): void {
 
 const para = (s: string) => esc(s).replace(/\n/g, '<br>');
 
-function actionHtml(a: AppliedAction, msgId: string, i: number): string {
+function actionHtml(a: AppliedAction, msgId: string, i: number, undoable = true): string {
   const icon = a.undone ? '↩' : a.kind === 'crear' ? '✔' : a.kind === 'actualizar' ? '✎' : a.kind === 'borrar' ? '🗑' : '⚠';
   const head = a.undone
     ? 'Deshecho'
@@ -77,19 +92,19 @@ function actionHtml(a: AppliedAction, msgId: string, i: number): string {
   const main = openable
     ? `<a class="act-main" href="#editar/${esc(a.mealId)}" data-edit>${text}</a>`
     : `<span class="act-main">${text}</span>`;
-  const canUndo = !a.undone && a.kind !== 'error';
+  const canUndo = undoable && !a.undone && a.kind !== 'error';
   return `<div class="act ${a.undone ? 'undone' : a.kind}">${main}${
     canUndo ? `<button class="act-undo" type="button" data-msg="${esc(msgId)}" data-i="${i}">Deshacer</button>` : ''
   }</div>`;
 }
 
-function msgHtml(m: ChatMsg): string {
+function msgHtml(m: ChatMsg, undoable = true): string {
   if (m.rol === 'user') {
     return `<div class="msg user"><div class="bub">${m.thumb ? `<img src="${m.thumb}" alt="Foto enviada">` : ''}${
       m.texto ? `<p>${para(m.texto)}</p>` : ''
     }</div></div>`;
   }
-  const cards = (m.acciones ?? []).map((a, i) => actionHtml(a, m.id, i)).join('');
+  const cards = (m.acciones ?? []).map((a, i) => actionHtml(a, m.id, i, undoable)).join('');
   const quedan = m.quedan && (m.acciones ?? []).some((a) => a.kind !== 'error') ? `<small class="quedan">${esc(remainingText(m.quedan))}</small>` : '';
   return `<div class="msg ia"><div class="bub"><p>${para(m.texto)}</p></div>${cards}${quedan}</div>`;
 }
@@ -105,6 +120,7 @@ function emptyHtml(hasKey: boolean): string {
 
 export async function renderChat(root: HTMLElement): Promise<void> {
   root.classList.add('chat-mode');
+  olderDays = [];
   const hasKey = !!loadSettings().apiKey.trim();
   root.innerHTML = `<div class="chat">
     <header class="chat-head">
@@ -138,14 +154,23 @@ export async function renderChat(root: HTMLElement): Promise<void> {
       box.hidden = !pending;
       if (pending) $<HTMLImageElement>('#attach-img').src = pending.dataUrl;
     },
-    repaint: async () => {
+    repaint: async (keepScroll = false) => {
       const date = dateKey();
-      const [msgs, meals] = await Promise.all([msgsByDate(date), mealsByDate(date)]);
+      const oldest = olderDays.at(-1) ?? date;
+      const [msgs, meals, older, more] = await Promise.all([
+        msgsByDate(date),
+        mealsByDate(date),
+        Promise.all(olderDays.map((d) => msgsByDate(d))),
+        prevMsgDate(oldest),
+      ]);
       if (live !== ui || !ui.list.isConnected) return;
       const t = totals(meals.flatMap((m) => m.items));
       const g = goalsFor(date);
       $('#sum').innerHTML = `<b>${fmtN(t.kcal)}</b> / ${fmtN(g.kcal)} kcal · P ${r0(t.p)}/${r0(g.p)}`;
-      let html = msgs.length || inflight ? msgs.map(msgHtml).join('') : emptyHtml(hasKey);
+      let html = more ? '<button class="linkbtn older" id="older" type="button">Ver días anteriores</button>' : '';
+      for (let k = olderDays.length - 1; k >= 0; k--) html += sepHtml(olderDays[k]) + older[k].map((m) => msgHtml(m, false)).join('');
+      if (olderDays.length) html += sepHtml(date);
+      html += msgs.length || inflight ? msgs.map((m) => msgHtml(m)).join('') : emptyHtml(hasKey);
       if (inflight) {
         html += `<div class="msg user"><div class="bub">${inflight.thumb ? `<img src="${inflight.thumb}" alt="Foto enviada">` : ''}${
           inflight.text ? `<p>${para(inflight.text)}</p>` : ''
@@ -155,7 +180,7 @@ export async function renderChat(root: HTMLElement): Promise<void> {
       }
       ui.list.innerHTML = html;
       ui.send.disabled = !!inflight;
-      ui.list.scrollTop = ui.list.scrollHeight;
+      if (!keepScroll) ui.list.scrollTop = ui.list.scrollHeight;
     },
   };
   live = ui;
@@ -212,6 +237,7 @@ export async function renderChat(root: HTMLElement): Promise<void> {
     if (t.closest('#cancel')) inflight?.ac.abort();
     const u = t.closest<HTMLButtonElement>('.act-undo');
     if (u) void undo(u.dataset.msg!, Number(u.dataset.i), ui);
+    if (t.closest('#older')) void loadOlder(ui);
   });
 
   ui.repaintAttach();
@@ -265,6 +291,16 @@ async function sendTurn(text: string, att: Attachment | null, ui: Ui): Promise<v
     }
   }
   if (live?.list.isConnected) await live.repaint();
+}
+
+/** Añade arriba el día anterior con mensajes, manteniendo la posición de lectura. */
+async function loadOlder(ui: Ui): Promise<void> {
+  const d = await prevMsgDate(olderDays.at(-1) ?? dateKey());
+  if (!d) return;
+  olderDays.push(d);
+  const fromBottom = ui.list.scrollHeight - ui.list.scrollTop;
+  await ui.repaint(true);
+  ui.list.scrollTop = ui.list.scrollHeight - fromBottom;
 }
 
 async function quedanHoy(date: string): Promise<{ kcal: number; p: number }> {

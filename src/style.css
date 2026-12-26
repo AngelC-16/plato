@@ -179,3 +179,7 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color:
 .chat-row .icon-btn svg, .send svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .send { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--kcal); color: #0e1113; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .send svg { stroke-width: 2.4; } .send:disabled { opacity: .4; }
+/* Días anteriores en el chat */
+.chat-list .older { display: block; margin: 4px auto 8px; min-height: 44px; }
+.day-sep { display: flex; justify-content: center; margin: 10px 0 4px; }
+.day-sep span { background: var(--surface2); color: var(--muted); font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; }
